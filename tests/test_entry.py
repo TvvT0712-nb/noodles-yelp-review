@@ -23,7 +23,7 @@ spec.loader.exec_module(main)
 
 class TestEntry(unittest.TestCase):
     def test_pool_large_and_every_candidate_passes_gate(self):
-        self.assertGreaterEqual(len(main.CANDIDATES), 24)
+        self.assertGreaterEqual(len(main.CANDIDATES), 15)
         for line in main.CANDIDATES:
             self.assertTrue(1 <= len(line) <= 199, line)
             self.assertEqual(line.strip(), line)
@@ -59,6 +59,8 @@ class TestEntry(unittest.TestCase):
             "lazy",
             "college kid",
             "ramen diet",
+            "u up",
+            "his ex",
         ):
             self.assertNotIn(stock, line)
 

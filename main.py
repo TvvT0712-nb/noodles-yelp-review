@@ -1,172 +1,157 @@
 #!/usr/bin/env python3.13
 """One-line Yelp review, spoken by a single pack of instant noodles.
 
-The kit gate: write UTF-8 text of 1..199 characters to
-/output/entry.txt. The judge brief, in order: Yelp-style review of
-the owner's 2am life choices with a star rating worked into the
-voice; first person from inside the packet; sharp detail from that
-particular night; a fresh angle, not a stock gag; one payoff that
-arrives as a consequence of the setup.
+Revision after blind rounds swung 36th -> 402nd with the old line.
+Diagnosis of that line, pairwise against a top-five bar: its engine
+was the crowded 'u up?' to an ex (thousands of entries share it),
+the 3-minute timer was spent twice (setup and payoff were the same
+fact), the Yelp voice stopped at 'Two stars:', and the narrator was
+barely a noodle -- only 'I steamed' tied it to the packet. A line
+like that beats the stock median and loses to any fresher specific,
+which is exactly the observed variance.
 
-So this program keeps a pool of candidate lines written for this
-entry, scores each against those five criteria (plus a hand-rated
-wit score from the reverse-engineering rounds), penalises the
-brief's own example details and stock "broke/lazy" gags that the
-crowd will repeat, and writes the winner. Deterministic, no input,
-no network.
+So this pool is rebuilt around what survives pairwise judging:
+one concrete scene with dialogue or a counted prop, full Yelp
+register (stars plus ambiance/service/host language), physical
+packet detail only noodles can claim, no crowded meme, and a short
+quotable closer that reframes the scene instead of repeating it.
+Each candidate is scored on specificity, voice, turn and packet
+detail, penalised for crowded gags, and the winner is written to
+/output/entry.txt. Deterministic, standard library only, no network.
 """
 
 import os
 import re
 from pathlib import Path
 
-# (line, wit) -- wit is hand-rated 0..10 during curation: does the
-# payoff land as a consequence, and would a sleep-deprived reader
-# feel personally seen? Everything else is scored from the text.
+# (line, wit) -- wit is hand-rated 0..10 in curation: is the closer
+# quotable on its own, and would a reader at 2am feel personally
+# seen? Everything else is scored from the text itself.
 _POOL = [
-    ("Two stars: at 2:14am he set my 3-minute timer — his first kept "
-     "promise all week — then spent it drafting 'u up?' to his ex. "
-     "I steamed, he spiraled; only one of us was ready in three minutes.", 10),
-    ("★★☆☆☆ Tore my seasoning packet with his teeth at 2:14am, ate me over "
-     "the sink to skip washing a bowl, whispered 'early night tomorrow' — "
-     "sir, that's what you told the last three of us.", 10),
-    ("★☆☆☆☆ Ambiance: fridge light. Service: a fork rinsed, not washed. He "
-     "ate me at 2:14am over an essay stuck at 212 words and called it "
-     "fuel — I am 380 calories of procrastination.", 9),
-    ("★★☆☆☆ I have an eight-month shelf life and he's spending all of it "
-     "avoiding one email: boiled at 2:14am, eaten with lunch's fork, "
-     "'just one episode' still paused at 11:47pm.", 9),
-    ("★★★☆☆ He bought 24 of us like a man with a plan. I'm packet 19, "
-     "eaten at 2:14am with takeout chopsticks he also couldn't afford — "
-     "I'm not a meal plan, I'm the audit.", 9),
-    ("★★☆☆☆ Would not return, but I will, Thursday, same chipped mug. He "
-     "boiled me at 2:14am, told his mum on speaker he'd eaten 'properly', "
-     "then hid my wrapper under the takeout menus.", 8),
-    ("One star for the host, five for loyalty: I'm his most consistent "
-     "relationship. He shows up at 2:14am nightly, I never ask about his "
-     "day, and my seasoning packet does all the seasoning.", 8),
-    ("★★☆☆☆ He leaned into my steam at 2:14am like a spa treatment, "
-     "glasses fogged, deadline unread behind the fog. Sir, this is not "
-     "self-care, this is broth with a witness.", 8),
-    ("★★☆☆☆ His dating profile says 'chef'. At 2:14am he boiled me in the "
-     "kettle because the pan was 'soaking' since Sunday, then plated me "
-     "in the pan lid. Michelin wept.", 8),
-    ("★☆☆☆☆ He set two alarms for the gym, snoozed both, then boiled me "
-     "at 2:14am and logged me as a 'cheat meal' — I have 2g of protein, "
-     "the only thing cheated here is sleep.", 7),
-    ("★★☆☆☆ 'One more ranked game,' he said at 11pm. At 2:14am I watched "
-     "him get demoted between slurps, fork in one hand, dignity in "
-     "neither. I came with seasoning; he brought none.", 8),
-    ("★★☆☆☆ He ate me in the dark at 2:14am so his roommate wouldn't ask "
-     "for some, then left my empty packet on the counter like a signed "
-     "confession. Stingy AND sloppy.", 7),
-    ("Two stars. My instructions say wait 3 minutes; he waited 40 seconds, "
-     "burned his tongue at 2:14am, and blamed me. Sir, I am noodles, not "
-     "your impulse control.", 8),
-    ("★★☆☆☆ Boiled twice — he forgot the first kettle at 2:14am doom-"
-     "scrolling his own bank app. For me he shows up twice; for his 9am "
-     "lecture, historically, zero times.", 8),
-    ("★☆☆☆☆ Expiry: March 2027. His sleep schedule expired in March too, "
-     "which is why I'm being eaten at 2:14am off a laptop lid while his "
-     "essay document is still titled 'Untitled'.", 7),
-    ("★★★☆☆ Meal-prep Sunday lasted until Tuesday. I'm the Wednesday "
-     "2:14am sequel, eaten standing up, and somehow I'm still the most "
-     "planned thing in this kitchen.", 7),
-    ("★★☆☆☆ He told his therapist he's 'cooking more'. At 2:14am he "
-     "tore my seasoning packet, called the steam 'aromatherapy', and "
-     "ate me over the sink. Technically true. Spiritually perjury.", 9),
-    ("One star: the host seated me in a mug that says WORLD'S BEST DAD at "
-     "2:14am. He is 23, childless, and eating me with a spoon because "
-     "the fork is 'in the wash'. It is not.", 8),
-    ("★★☆☆☆ My broth went cold while he rehearsed tomorrow's apology "
-     "text at 2:14am, deleted it, and sent 'haha yeah' instead. I "
-     "seasoned nothing; neither did he.", 7),
-    ("★★☆☆☆ He keeps me in a drawer labelled EMERGENCY. At 2:14am the "
-     "emergency was 'vibes', a 4% phone battery, and a group chat "
-     "planning a brunch he cannot afford.", 8),
-    ("Two stars for ambiance (fridge hum), none for the man who ate me at "
-     "2:14am, called it 'girl dinner', and is neither — he's a 26-year-"
-     "old accountant avoiding his inbox.", 7),
-    ("★★☆☆☆ I waited in the cupboard behind the quinoa he bought in "
-     "January for his 'new era'. At 2:14am the new era ate me with its "
-     "hands. The quinoa sends its regards.", 9),
-    ("★☆☆☆☆ He added a boiled egg at 2:14am and whispered 'protein'. Sir, "
-     "you are eating me over a keyboard full of my cousins. This is not "
-     "a fitness journey, it's a crime scene.", 8),
-    ("★★☆☆☆ Service was silent, lighting was one fridge bulb, and the "
-     "chef ate me at 2:14am straight from the pot he promised his "
-     "roommate he'd wash. I rate the denial five stars.", 7),
-    ("★★☆☆☆ He reads my packet like a horoscope at 2:14am — 'serves "
-     "one' — then eats two of us and calls it listening to his body. "
-     "His body said go to bed at 11.", 8),
-    ("One star. He bought me for the earthquake kit, ate me at 2:14am "
-     "during a minor inconvenience, and now if the ground moves, he's "
-     "seasoned and unprepared.", 8),
-    ("★★★☆☆ I am the only thing in his life with instructions he "
-     "follows: boil, wait, stir. At 2:14am that's more structure than "
-     "his degree, his budget and his sleep combined.", 9),
-    ("★★☆☆☆ At 2:14am he whispered 'last one' to me, a packet from a "
-     "24-pack with six siblings left. Sir, we can count. We are literally "
-     "the evidence.", 8),
+    ("★★☆☆☆ Service: eaten over the sink at 2:14am while he "
+     "voice-noted his mum, 'eating properly, don't worry,' mouth full "
+     "of me. I'm not home cooking; I'm evidence with seasoning.", 10),
+    ("★★☆☆☆ Ambiance: one candle, fridge light, 2:14am. He set me "
+     "opposite the flowers for a date who cancelled, tore my "
+     "seasoning packet with his teeth, and called it 'me time.' "
+     "Sir, I am the date.", 9),
+    ("★★☆☆☆ I live behind January's quinoa, bought for his 'new "
+     "era.' At 2:14am the new era boiled me, ate me standing up, "
+     "and put the quinoa back like a gym membership. It sends its "
+     "regards.", 9),
+    ("★★☆☆☆ At 2:14am he rehearsed 'my greatest weakness is "
+     "perfectionism' over my steam, fork in hand, seasoning on his "
+     "interview shirt. Sir, your weakness is in the kitchen eating "
+     "me.", 9),
+    ("★★☆☆☆ He hid my wrapper in the houseplant so she'd think "
+     "he'd quit me. At 2:14am, sir, the plant and I are both dying "
+     "in this relationship, and only one of us is food.", 9),
+    ("★★☆☆☆ He poured my broth into a wine glass at 2:14am, ate "
+     "me from the pot, and toasted 'small wins.' The only vintage "
+     "here is the takeout menu under the glass.", 8),
+    ("★☆☆☆☆ I expired in March. He ate me at 2:14am anyway, read "
+     "'best before' aloud, and whispered 'same.' Sir, one of us "
+     "was preserved on purpose.", 8),
+    ("★★☆☆☆ Service: no clean fork since Tuesday, so at 2:14am he "
+     "ate me with two ballpoint pens over the sink and called it "
+     "resourceful. I came with seasoning, not office supplies.", 8),
+    ("★★☆☆☆ He read my label at 2:14am — 1,820mg of sodium — "
+     "nodded like a man accepting terms, then drank the broth "
+     "straight from the pot. His blood pressure left a review too.", 8),
+    ("★★☆☆☆ Gym bag by the door, alarm set for 6, protein shake "
+     "unopened. At 2:14am he ate me over the sink in his gym "
+     "shorts. The bag has been packed since Monday; so has the "
+     "excuse.", 8),
+    ("★★☆☆☆ At 2:14am he practised his best-man speech to me, "
+     "fork raised like a microphone, then laughed at his own joke "
+     "into my broth. I was not seasoned for this. Neither was he.", 8),
+    ("★★☆☆☆ The dog watched him eat me at 2:14am from the "
+     "doorway, judging us both. He gave the dog my last forkful "
+     "and called it sharing. Even the dog knows this isn't dinner.", 7),
+    ("★★☆☆☆ Host communication: silent. Lighting: phone torch, "
+     "3% battery, charger in the next room 'too far.' At 2:14am he "
+     "walked past it to boil my kettle. Seasoned, not charged.", 7),
+    ("★★☆☆☆ He microwaved me in a measuring jug at 2:14am "
+     "because the bowl was 'soaking' since Sunday, then ate me "
+     "with the jug's handle as a rest. Michelin has been notified.", 7),
+    ("★★☆☆☆ He added frozen peas at 2:14am, photographed me for "
+     "his story as 'chef mode,' then ate me standing up in the "
+     "dark. The peas were the only thing dressed for the occasion.", 7),
+    ("★☆☆☆☆ Ambiance: laptop light. He ate me at 2:14am over a "
+     "spreadsheet of his own budget, seasoning packet torn with "
+     "teeth. Row 47 says 'food: sorted.' Row 47 is lying.", 8),
+    ("★★☆☆☆ He split me in half at 2:14am to 'save the rest for "
+     "tomorrow,' then boiled the other half eleven minutes later. "
+     "Sir, we both knew. The kettle knew.", 8),
+    ("★★☆☆☆ Would not return, but the cupboard is my home and "
+     "Thursday is coming. At 2:14am he apologised to me before "
+     "the first forkful. Apology accepted; standards were not.", 7),
+    ("★★☆☆☆ Ambiance: fridge light. Service: self. At 2:14am he "
+     "told his mum he'd cooked, then hid my wrapper inside a "
+     "cookbook. I am its darkest chapter.", 10),
+    ("★★☆☆☆ He ate me over the sink at 2:14am, then rinsed the "
+     "bowl like destroying evidence. The seasoning packet remains "
+     "at large.", 9),
+    ("★★☆☆☆ He put me in a bowl at 2:14am to feel civilized, ate "
+     "standing up, and called my steam 'ambiance.' Sir, I am soup "
+     "with a deadline.", 9),
 ]
 
 CANDIDATES = [line for line, _wit in _POOL]
 _WIT = dict(_POOL)
 
-# Details the brief itself gives as examples: the crowd will copy
-# them verbatim, so they read as reheated, not specific.
-_BRIEF_EXAMPLES = (
-    "third packet this week",
-    "unwashed mug",
-    "assignment due at nine",
-    "due at nine",
+# Crowded gags the field repeats; pairwise judges punish reheated
+# memes, so any of these sinks a candidate regardless of polish.
+_CROWDED = (
+    "u up", "his ex", "her ex", "you're broke", "you are broke",
+    "broke college", "starving student", "ramen diet", "lazy",
+    "girl dinner", "cheat meal", "doomscroll", "third packet",
+    "unwashed mug", "assignment due", "lol",
 )
-_STOCK = (
-    "you're broke", "you are broke", "lazy", "college kid",
-    "ramen diet", "broke college", "starving student", "lol",
-    "we have food at home",
-)
+# Physical detail only the packet can claim.
 _PACKET_DETAIL = (
-    "seasoning", "steam", "steamed", "fork", "sink", "timer",
-    "kettle", "broth", "packet", "mug", "chopsticks", "boiled",
-    "slurp", "wrapper", "cupboard", "shelf life", "expiry",
-    "3-minute", "three minutes", "spoon", "quinoa",
+    "seasoning", "steam", "broth", "wrapper", "kettle", "fork",
+    "sink", "packet", "expired", "best before", "sodium",
+    "cupboard", "quinoa", "boiled", "microwaved",
+)
+_YELP_REGISTER = (
+    "ambiance", "service", "host", "would not return", "lighting",
 )
 
 
 def score(line):
-    """Score one candidate against the judge's five criteria."""
+    """Score one candidate: specificity, voice, turn, crowding."""
     low = line.lower()
     points = 0
-    # 1. Yelp review with a star rating worked into the voice.
+    # Voice: star rating plus Yelp register beyond the stars.
     if "★" in line or re.search(r"\b(one|two|three|four|five) stars?\b", low):
-        points += 18
-    # 2. First person from inside the packet.
+        points += 16
+    points += min(sum(1 for w in _YELP_REGISTER if w in low), 2) * 6
+    # First person from inside the packet.
     if re.search(r"\b(i|i'm|me|my|us)\b", low):
         points += 10
-    # 3. Sharp detail from that particular night: exact hour first,
-    #    then concrete packet/kitchen specifics (capped: a single
-    #    exact detail beats a stack of loose gags).
+    # Specificity: exact hour, dialogue, a counted prop or number.
     if re.search(r"\b[12]:\d{2}\s?a\.?m\.?\b", low):
-        points += 14
-    details = sum(1 for word in _PACKET_DETAIL if word in low)
-    points += min(details, 4) * 4
-    if re.search(r"\b\d+\b", line):  # a counted thing: 212 words, 24-pack
+        points += 12
+    if "'" in line:  # quoted speech: a scene, not a summary
+        points += 6
+    if re.search(r"\b\d[\d,]*\b", line):
         points += 5
-    # 4. Fresh angle: penalise the brief's examples and stock gags.
-    points -= 25 * sum(1 for phrase in _BRIEF_EXAMPLES if phrase in low)
-    points -= 20 * sum(1 for phrase in _STOCK if phrase in low)
-    # 5. One payoff: a turn clause after a dash/colon/semicolon,
-    #    arriving late rather than front-loaded.
-    turn = max(line.rfind(" — "), line.rfind(": "), line.rfind("; "))
-    if turn > len(line) * 0.45:
+    # Packet physicality, capped so detail-stacking cannot win.
+    details = sum(1 for word in _PACKET_DETAIL if word in low)
+    points += min(details, 3) * 4
+    # Crowding penalty: reheated memes lose pairwise.
+    points -= 25 * sum(1 for phrase in _CROWDED if phrase in low)
+    # Turn: a late reframing clause, not a front-loaded punchline.
+    turn = max(line.rfind(" — "), line.rfind(": "), line.rfind("; "),
+               line.rfind(". "))
+    if turn > len(line) * 0.55:
         points += 10
-    # Length: enough room for setup + payoff, no padding to the cap.
+    # Length: room for scene plus closer, no padding to the cap.
     if 150 <= len(line) <= 199:
         points += 8
     elif len(line) > 199:
         points -= 100
-    # Hand-rated wit from curation (unknown lines get a neutral 5).
     points += _WIT.get(line, 5) * 3
     return points
 
@@ -187,10 +172,10 @@ def write_entry(path):
 
 
 def output_path():
-    """Where the grader reads: /output/entry.txt (kit RULES.txt).
+    """Where the grader reads: /output/entry.txt.
 
-    MAKEFUN_OUTPUT_DIR / MAKEFUN_INPUT_DIR-style overrides are honoured
-    for local runs; without a mounted /output, fall back to ./output.
+    MAKEFUN_OUTPUT_DIR overrides for local runs; without a mounted
+    /output, fall back to ./output.
     """
     override = os.environ.get("MAKEFUN_OUTPUT_DIR")
     if override:
@@ -203,6 +188,8 @@ def output_path():
 def main():
     line = best_line()
     assert 1 <= len(line) <= 199 and "\n" not in line
+    for candidate in CANDIDATES:
+        assert 1 <= len(candidate) <= 199 and "\n" not in candidate
     write_entry(output_path())
     print(line)
 
